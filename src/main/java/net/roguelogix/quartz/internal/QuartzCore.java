@@ -22,8 +22,6 @@ import net.roguelogix.quartz.QuartzConfig;
 import net.roguelogix.quartz.QuartzEvent;
 import net.roguelogix.quartz.internal.common.InternalMesh;
 import net.roguelogix.quartz.internal.gl33.GL33Core;
-import net.roguelogix.quartz.internal.gl46.GL46Core;
-import net.roguelogix.quartz.internal.vk.VKCore;
 import net.roguelogix.quartz.internal.world.WorldEngine;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -59,18 +57,20 @@ public abstract class QuartzCore {
             LOGGER.warn("Debug mode enabled, performance may suffer");
         }
         DEBUG = QuartzConfig.INSTANCE.debug;
+        final var requestedMode = QuartzConfig.INSTANCE.mode;
+        LOGGER.info("Quartz requested backend mode: {}", requestedMode);
+        if (requestedMode != QuartzConfig.Mode.OpenGL33) {
+            LOGGER.warn("Quartz is locked to OpenGL33; ignoring requested backend mode {}", requestedMode);
+        }
         QuartzCore instance = null;
         try {
-            instance = createCore(QuartzConfig.INSTANCE.mode);
-            if (instance == null && QuartzConfig.INSTANCE.mode != QuartzConfig.Mode.Automatic) {
-                LOGGER.error("Failed to create QuartzCore of requested type, attempting automatic creation");
-                instance = createCore(QuartzConfig.Mode.Automatic);
-            }
+            instance = tryCreateCore(QuartzConfig.Mode.OpenGL33);
             if (instance == null) {
-                throw new IllegalStateException("QuartzCore failed to load, this shouldn't be possible");
+                throw new IllegalStateException("OpenGL33 QuartzCore failed to load");
             }
+            LOGGER.info("Quartz resolved backend: {}", backendName(instance));
         } catch (NoClassDefFoundError e) {
-            if (!e.getMessage().contains("phosphophyllite")) {
+            if (!missingPhosphophyllite(e)) {
                 throw e;
             }
             // Phosphophyllite isn't present, print but ignore
@@ -82,25 +82,49 @@ public abstract class QuartzCore {
     }
     
     @Nullable
-    private static QuartzCore createCore(QuartzConfig.Mode mode) {
-        return switch (mode) {
-            case Vulkan10 -> VKCore.INSTANCE;
-            case OpenGL46 -> GL46Core.INSTANCE;
-            case OpenGL33 -> GL33Core.INSTANCE;
-            case Automatic -> {
-                for (QuartzConfig.Mode value : QuartzConfig.Mode.values()) {
-                    if (value == QuartzConfig.Mode.Automatic) {
-                        yield null;
-                    }
-                    final var core = createCore(value);
-                    if (core != null) {
-                        yield core;
-                    }
-                }
-                yield null;
+    private static QuartzCore tryCreateCore(QuartzConfig.Mode mode) {
+        try {
+            return createCoreUnchecked(mode);
+        } catch (NoClassDefFoundError e) {
+            if (missingPhosphophyllite(e)) {
+                throw e;
             }
+            logBackendFailure(mode, e);
+            return null;
+        } catch (Throwable t) {
+            if (t instanceof ThreadDeath threadDeath) {
+                throw threadDeath;
+            }
+            if (t instanceof VirtualMachineError virtualMachineError) {
+                throw virtualMachineError;
+            }
+            logBackendFailure(mode, t);
+            return null;
+        }
+    }
+    
+    @Nullable
+    private static QuartzCore createCoreUnchecked(QuartzConfig.Mode mode) {
+        return switch (mode) {
+            case OpenGL33 -> GL33Core.INSTANCE;
             default -> null;
         };
+    }
+    
+    private static void logBackendFailure(QuartzConfig.Mode mode, Throwable throwable) {
+        LOGGER.error("Quartz backend {} failed to initialize", mode, throwable);
+    }
+    
+    private static boolean missingPhosphophyllite(NoClassDefFoundError error) {
+        final var message = error.getMessage();
+        return message != null && message.contains("phosphophyllite");
+    }
+    
+    private static String backendName(QuartzCore core) {
+        if (core instanceof GL33Core) {
+            return "OpenGL33";
+        }
+        return core.getClass().getSimpleName();
     }
     
     static void init() {
@@ -109,6 +133,7 @@ public abstract class QuartzCore {
     private static boolean wasInit = false;
     
     static void startup() {
+        LOGGER.info("Quartz backend selected: {}", backendName(INSTANCE));
         INSTANCE.startupInternal();
         Quartz.EVENT_BUS.post(new QuartzEvent.Startup());
         wasInit = true;
@@ -162,6 +187,7 @@ public abstract class QuartzCore {
         if (!wasInit) {
             return;
         }
+        LOGGER.info("Quartz reloading resources for backend: {}", backendName(INSTANCE));
         INSTANCE.meshManager.buildAllMeshes();
         INSTANCE.resourcesReloadedInternal();
     }

@@ -70,11 +70,11 @@ public class QuartzConfig {
     @ConfigValue(comment = "Enable debug features, may lower performance")
     public final boolean debug;
     
-    @ConfigValue(comment = "Backend mode used by quartz\nAutomatic will try to use the best available, and fallback as necessary")
+    @ConfigValue(comment = "Backend mode used by quartz\nQuartz is currently locked to OpenGL33")
     public final Mode mode;
     
     {
-        mode = Mode.Automatic;
+        mode = Mode.OpenGL33;
         debug = false;
     }
     
