@@ -10,7 +10,7 @@ on:
 
 jobs:
   reobfJar:
-    runs-on: Felix
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: git submodule update --init --recursive
